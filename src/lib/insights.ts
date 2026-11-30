@@ -34,6 +34,8 @@ export type InsightInput = {
   baselineMonths: number;
   /** Every expense in the last 30 days, for the daily rate. */
   last30Expense: number;
+  /** How many of those 30 days records cover (fewer when tracking started recently). Defaults to 30. */
+  last30Days?: number;
   /** Balance less money set aside; null when no balance has been set. */
   freeToSpend: number | null;
   limits: { category: string; limit: number }[];
@@ -70,6 +72,15 @@ const pct = (a: number, b: number) => Math.round(((a - b) / b) * 100);
 export function daysInMonth(isoDate: string) {
   const [y, m] = isoDate.split("-").map(Number);
   return new Date(Date.UTC(y, m, 0)).getUTCDate();
+}
+
+/**
+ * Last day of earlier months that "by this date" compares against. On the last day of the month the whole of each
+ * earlier month counts, so 30 November is compared with all of October (31 days), not just 1 to 30 October.
+ */
+export function sameDaysCutoff(today: string) {
+  const day = Number(today.slice(8, 10));
+  return day === daysInMonth(today) ? 31 : day;
 }
 
 /** Pace checks need a few days of data before a projection means anything. */
@@ -175,7 +186,7 @@ export function buildInsights(i: InsightInput): Insights {
   }
 
   // 4. Free-to-spend money running out before the month does.
-  const daily = i.last30Expense / 30;
+  const daily = i.last30Expense / Math.min(30, Math.max(1, i.last30Days ?? 30));
   if (i.freeToSpend != null && left > 0) {
     if (i.freeToSpend <= 0) {
       tips.push({
