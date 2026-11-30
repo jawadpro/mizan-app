@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildInsights, tidyLimit, type InsightInput } from "@/lib/insights";
+import { buildInsights, sameDaysCutoff, tidyLimit, type InsightInput } from "@/lib/insights";
 
 const R = (rupees: number) => rupees * 100;
 const base = (over: Partial<InsightInput> = {}): InsightInput => ({
@@ -96,5 +96,20 @@ describe("spending check overlap", () => {
     }));
     expect(t).toContain("pace");
     expect(t).not.toContain("spike:Food & dining");
+  });
+
+  it("compares the last day of a month with whole earlier months", () => {
+    expect(sameDaysCutoff("2026-11-15")).toBe(15);
+    expect(sameDaysCutoff("2026-11-30")).toBe(31);
+    expect(sameDaysCutoff("2026-02-28")).toBe(31);
+    expect(sameDaysCutoff("2028-02-28")).toBe(28);
+    expect(sameDaysCutoff("2026-12-30")).toBe(30);
+  });
+
+  it("works out the daily rate from the days actually recorded", () => {
+    // Rs 30,000 over the 10 days since tracking began is Rs 3,000 a day, not Rs 1,000.
+    const tip = buildInsights(base({ last30Expense: R(30000), last30Days: 10, freeToSpend: R(40000) })).tips.find((t) => t.id === "runway")!;
+    expect(tip.detail).toContain("3,000 a day");
+    expect(ids(base({ last30Expense: R(30000), freeToSpend: R(40000) }))).toEqual([]);
   });
 });

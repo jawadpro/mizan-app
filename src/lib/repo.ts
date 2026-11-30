@@ -4,6 +4,7 @@ import type { ListQuery, SetAsideInput, TransactionInput } from "./validation";
 import { HttpError } from "./http";
 import { OWN_ACCOUNTS, type Kind } from "./categories";
 import { addDays } from "./time";
+import { sameDaysCutoff } from "./insights";
 import { normalizePrefs, type Prefs } from "./preferences";
 import { normalizeWords, type SmsWords } from "./sms/keywords";
 import { bankDigits, MAX_DIGITS, type Bank } from "./banks";
@@ -637,7 +638,7 @@ export async function deleteLimit(category: string) {
 
 export async function spendingCheckData(today: string) {
   const monthStart = `${today.slice(0, 8)}01`;
-  const day = Number(today.slice(8, 10));
+  const cutoff = sameDaysCutoff(today);
   const local = `(occurred_at AT TIME ZONE 'Asia/Karachi')`;
   const first = await q<{ first: string | null }>(`SELECT to_char(min(${local}), 'YYYY-MM-DD') AS first FROM app.transactions`);
   // Earliest month start that records fully cover, no more than three months back.
@@ -666,7 +667,7 @@ export async function spendingCheckData(today: string) {
              AND occurred_at >= (($1::date - make_interval(months => $2::int))::timestamp AT TIME ZONE 'Asia/Karachi')
              AND occurred_at < ($1::date::timestamp AT TIME ZONE 'Asia/Karachi')
            GROUP BY category`,
-          [monthStart, months, day],
+          [monthStart, months, cutoff],
         )
       : Promise.resolve({ rows: [] as { category: string; same: number; full: number }[] }),
     q<{ total: number }>(
@@ -683,6 +684,8 @@ export async function spendingCheckData(today: string) {
     baselineFull: by(base.rows, (r) => r.full),
     baselineMonths: months,
     last30Expense: last30.rows[0].total,
+    // Days the last-30 window actually has records for, so a recent start doesn't spread spending over empty days.
+    last30Days: f ? Math.min(30, Math.round((Date.parse(today) - Date.parse(f)) / 86400e3) + 1) : 30,
     limits,
   };
 }

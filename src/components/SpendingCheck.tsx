@@ -98,11 +98,12 @@ export default function SpendingCheck({ onNavigate, onClose }: { onNavigate?: ()
           {tips.length === 0 ? (
             <div className="tip ok">
               <div className="tip-body">
-                <div className="tip-title">Spending looks on track</div>
+                {/* Without an earlier full month there is nothing to compare against, so don't claim "on track". */}
+                <div className="tip-title">{data.baselineMonths === 0 ? "Nothing to compare with yet" : "Spending looks on track"}</div>
                 <div className="tip-detail">
                   {rs(data.spent)} spent by day {data.month.day} of {data.month.days}
                   {data.usualSoFar != null ? `, against about ${rs(data.usualSoFar)} by this date usually.` : "."}
-                  {data.baselineMonths === 0 && " Tips get sharper once a full month of spending is recorded."}
+                  {data.baselineMonths === 0 && " Pace and category checks start once a whole calendar month, from the 1st, is recorded."}
                   {hiddenCount > 0 && <> <button className="linkish" onClick={unhideAll}>Show {hiddenCount} hidden tip{hiddenCount === 1 ? "" : "s"}</button></>}
                 </div>
               </div>
