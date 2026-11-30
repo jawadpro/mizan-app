@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { CURRENCY_CODES, DEFAULT_CURRENCY, type CurrencyCode } from "./money";
+import { DASHBOARD_WIDGETS } from "./dashboard-layout";
 
 /** Feature switches from the Settings page. Unknown or missing keys fall back to these defaults. */
 export const DEFAULT_PREFS = {
@@ -19,6 +20,8 @@ export const DEFAULT_PREFS = {
   savingsTarget: 0,
   /** Monthly savings targets for one bank ("none" for cash) at a time, by bank id; a bank not listed follows the suggestion. */
   savingsTargets: {} as Record<string, number>,
+  /** The Overview cards in the order the owner dragged them into; empty means the default order. */
+  dashboardOrder: [] as string[],
 };
 export type Prefs = typeof DEFAULT_PREFS;
 
@@ -33,6 +36,7 @@ export const prefsPatch = z
     notifyDetails: z.boolean(),
     savingsTarget: z.number().int().min(0).max(1e14),
     savingsTargets: z.record(z.string().regex(/^(none|[0-9a-f-]{36})$/), z.number().int().min(1).max(1e14)).refine((r) => Object.keys(r).length <= 40),
+    dashboardOrder: z.array(z.enum(DASHBOARD_WIDGETS)).max(DASHBOARD_WIDGETS.length).refine((a) => new Set(a).size === a.length),
     ownNames: z.string().max(300).transform((s) => s.split(",").map((x) => x.replace(/\s+/g, " ").trim()).filter(Boolean).join(", ")),
   })
   .partial()

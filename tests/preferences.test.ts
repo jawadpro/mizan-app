@@ -32,3 +32,30 @@ describe("per-bank savings targets", () => {
     expect(normalizePrefs({}).savingsTargets).toEqual({});
   });
 });
+
+describe("dashboard card order", () => {
+  it("keeps a saved order and fills in cards it doesn't mention", async () => {
+    const { arrangeWidgets, DASHBOARD_WIDGETS } = await import("@/lib/dashboard-layout");
+    expect(arrangeWidgets([])).toEqual([...DASHBOARD_WIDGETS]);
+    expect(arrangeWidgets(null)).toEqual([...DASHBOARD_WIDGETS]);
+    const full = ["recipients", "trend", "balance", "recent", "monthly", "savings", "period", "balance-chart", "categories"];
+    expect(arrangeWidgets(full)).toEqual(full);
+    // A card added later lands after the card it follows by default; junk and repeats are dropped.
+    expect(arrangeWidgets(["recipients", "bogus", "monthly", "trend", "balance", "recent", "period", "balance-chart", "categories", "trend"]))
+      .toEqual(["recipients", "monthly", "savings", "trend", "balance", "recent", "period", "balance-chart", "categories"]);
+    expect(arrangeWidgets(["recipients", "recent"])).toEqual(["balance", "recipients", "recent", "monthly", "savings", "period", "trend", "balance-chart", "categories"]);
+  });
+  it("moves a card to another card's place", async () => {
+    const { moveWidget } = await import("@/lib/dashboard-layout");
+    expect(moveWidget(["a", "b", "c", "d"], "a", 2)).toEqual(["b", "c", "a", "d"]);
+    expect(moveWidget(["a", "b", "c", "d"], "d", 1)).toEqual(["a", "d", "b", "c"]);
+    expect(moveWidget(["a", "b"], "z", 0)).toEqual(["a", "b"]);
+  });
+  it("saves only known cards, each once", () => {
+    expect(prefsPatch.safeParse({ dashboardOrder: ["trend", "balance"] }).success).toBe(true);
+    expect(prefsPatch.safeParse({ dashboardOrder: ["trend", "trend"] }).success).toBe(false);
+    expect(prefsPatch.safeParse({ dashboardOrder: ["nope"] }).success).toBe(false);
+    expect(normalizePrefs({ dashboardOrder: ["trend", "x"] }).dashboardOrder).toEqual([]);
+    expect(normalizePrefs({ dashboardOrder: ["trend"] }).dashboardOrder).toEqual(["trend"]);
+  });
+});

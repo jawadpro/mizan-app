@@ -204,3 +204,37 @@ button.tx-card { width: 100%; font: inherit; color: inherit; text-align: inherit
 .removed-banks { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); }
 .removed-bank { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 12px; border: 1px dashed var(--border-strong); border-radius: 10px; }
 .confirm-body p { margin: 0 0 10px; }
+
+/* Dashboard cards: two to a row on wide screens, in the owner's order. A card alone on its row takes the full width. */
+.dash-widgets { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 12px; align-items: stretch; }
+.dw { flex: 1 1 34%; min-width: 0; display: flex; flex-direction: column; border-radius: var(--radius); }
+.dw.full { flex-basis: 100%; }
+@media (max-width: 1100px) { .dw { flex-basis: 100%; } }
+.dw-body { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.dw-body > * { margin-bottom: 0 !important; }
+.dw-body > .card, .dw-body > .panel { flex: 1; }
+/* Strips that have nothing to show yet (no monthly payments, no savings target) take no room. */
+.dash-widgets:not(.arranging) .dw:has(> .dw-body:empty) { display: none; }
+
+/* Arrange mode: each card gets a handle to drag it by. */
+.arrange-bar { margin-bottom: 12px; }
+.arrange-actions { display: inline-flex; gap: 6px; }
+.dash-widgets.arranging .dw { outline: 1.5px dashed var(--border-strong); outline-offset: 2px; background: var(--surface-2); }
+.dash-widgets.arranging .dw-body { opacity: 0.8; user-select: none; -webkit-user-select: none; }
+.dash-widgets.arranging .dw-body:empty::after { content: attr(data-empty); display: block; padding: 14px; color: var(--muted); font-size: 0.85rem; text-align: center; }
+.dw-handle { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 10px; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; font-size: 0.85rem; font-weight: 500; color: var(--text); }
+.dw-handle:active { cursor: grabbing; }
+.dw-grip { display: inline-flex; color: var(--muted); }
+.dw-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dw-steps { display: inline-flex; gap: 2px; }
+.dw-steps .btn { min-width: 34px; justify-content: center; }
+.dw.dragging { position: relative; z-index: 30; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18); outline-color: var(--accent); opacity: 0.97; }
+.dw.dragging .dw-handle { cursor: grabbing; }
+body.dw-dragging, body.dw-dragging * { cursor: grabbing !important; user-select: none !important; -webkit-user-select: none !important; }
+/* On phones, arrange mode folds every card down to its handle, so the whole list fits on one screen. */
+@media (max-width: 720px) {
+  .dw-handle { padding: 10px 6px 10px 12px; }
+  .dw-steps .btn { min-width: 40px; min-height: 36px; }
+  .dash-widgets.arranging { gap: 8px; }
+  .dash-widgets.arranging .dw-body { display: none; }
+}

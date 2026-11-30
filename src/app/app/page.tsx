@@ -14,13 +14,9 @@ export default async function Page() {
       space="app"
       defaultPreset={prefs.defaultRange}
       showBalance
-      top={
-        <>
-          <MonthlyStrip />
-          <SavingsStrip />
-          {prefs.ramadanNotice && <RamadanNotice />}
-        </>
-      }
+      savedOrder={prefs.dashboardOrder}
+      extras={{ monthly: <MonthlyStrip />, savings: <SavingsStrip /> }}
+      notices={prefs.ramadanNotice && <RamadanNotice />}
     />
   );
 }
