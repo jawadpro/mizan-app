@@ -8,6 +8,22 @@ them and add either one; that page only shows on an iPhone.
 
 One connection serves both: once one widget is connected on an iPhone, the other uses the same key.
 
+## Claude app widget (no Scriptable)
+
+The monthly payments checklist is also a native widget in the Claude app on iPhone (iOS 26.4 or later). It shows
+what's paid, due and late, and each payment has a tick that marks it paid, linking the transaction Mizan matched.
+
+It can't be typed into, so it pairs the other way round:
+
+1. Add the widget. It shows an 8-character code, such as `K7QM-4XRT`.
+2. In Mizan, open **More › Widgets** and type the code under **Claude app widget**.
+3. Tap **Check** on the widget. It collects its own widget key and shows your payments.
+
+The code works for 30 minutes and only once. The key goes straight from Mizan to the widget's private storage: nobody
+copies it, and it can only read and mark payments, like the Scriptable widget's key. It shows under **Connected** as
+"Claude widget", where you can remove it. (API: `GET /api/widgets/claim/new`, `GET /api/widgets/claim` with the
+claim, and `POST /api/widgets/claim/approve` from a signed-in session.)
+
 ## Monthly payments widget
 
 This month's payments on your iPhone's Home Screen or Lock Screen: what's paid, what's due and what's late. Tap a

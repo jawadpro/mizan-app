@@ -1,5 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
+import { apiFetch } from "./api";
+import { useToast } from "./Toast";
 import WidgetSetup, { WidgetItem } from "./WidgetSetup";
 import { isIphone, useDevices } from "./paired-devices";
 import type { WidgetId } from "@/lib/shortcut-link";
@@ -32,6 +34,41 @@ const LIST: { id: WidgetId; title: string; text: string }[] = [
   { id: "queue", title: "Queued messages", text: "Bank alerts saved while you were offline: how many and how much. Tap to import them all. Green when everything is synced." },
 ];
 
+/**
+ * A Claude app widget can't be typed into, so it shows a code and you type that code here. The widget picks up its
+ * own key on its next refresh (or when you tap Check on it). Nothing to copy, no Scriptable.
+ */
+function ClaudeWidget({ onConnected }: { onConnected: () => void }) {
+  const toast = useToast();
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function connect(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const r = await apiFetch<{ message: string }>("/api/widgets/claim/approve", { method: "POST", body: JSON.stringify({ code, name: "Claude widget" }) });
+      toast(r.message, "ok");
+      setCode("");
+      onConnected();
+    } catch (err) {
+      toast((err as Error).message, "error");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="card wg-card">
+      <h3>Claude app widget</h3>
+      <p className="small muted">Made in the Claude app on your iPhone. When you add it, it shows an 8-character code. Type that code here to connect it.</p>
+      <form onSubmit={connect} style={{ display: "flex", gap: 8 }}>
+        <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="ABCD-2345" aria-label="Code shown on the widget"
+          autoCapitalize="characters" autoComplete="off" spellCheck={false} maxLength={12} style={{ flex: 1, textTransform: "uppercase" }} />
+        <button className="btn primary" disabled={busy || code.replace(/[\s-]/g, "").length !== 8}>{busy ? "Connecting…" : "Connect"}</button>
+      </form>
+    </div>
+  );
+}
+
 /** "Widgets" in the phone's More menu: every Home Screen widget Mizan offers, and the widgets connected. */
 export default function Widgets() {
   const [open, setOpen] = useState<WidgetId | null>(null);
@@ -57,6 +94,7 @@ export default function Widgets() {
             <button className="btn primary" onClick={() => setOpen(w.id)}>Add to Home Screen</button>
           </div>
         ))}
+        <ClaudeWidget onConnected={devices.reload} />
       </div>
       {live.length > 0 && (
         <div className="card" style={{ marginTop: 16 }}>
