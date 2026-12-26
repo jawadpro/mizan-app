@@ -11,16 +11,18 @@ const trimmed = (max: number) =>
     .transform((s) => s.normalize("NFKC").replace(/[\u0000-\u001F\u007F\u202A-\u202E\u2066-\u2069]/g, " ").replace(/\s+/g, " ").trim())
     .pipe(z.string().max(max));
 
+const amountInput = z
+  .string()
+  .max(20)
+  .transform((s, ctx) => {
+    const v = parseAmountToPaisa(s);
+    if (v === null) ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Enter an amount like 1,250 or 1250.50" });
+    return v ?? 0;
+  });
+
 export const transactionInput = z.object({
   kind: z.enum(KINDS),
-  amount: z
-    .string()
-    .max(20)
-    .transform((s, ctx) => {
-      const v = parseAmountToPaisa(s);
-      if (v === null) ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Enter an amount like 1,250 or 1250.50" });
-      return v ?? 0;
-    }),
+  amount: amountInput,
   occurredAt: z
     .string()
     .max(20)
@@ -33,6 +35,12 @@ export const transactionInput = z.object({
   counterparty: trimmed(120).transform((s) => s || null).nullable().optional(),
   note: trimmed(500).transform((s) => s || null).nullable().optional(),
   setAsideId: z.string().uuid().nullable().optional(),
+  /** One payment divided across several set-asides: how much came out of each. Given, it takes the place of setAsideId. */
+  setAsideParts: z
+    .array(z.object({ setAsideId: z.string().uuid("Choose a set-aside"), amount: amountInput }).strict())
+    .max(10, "Use at most 10 set-asides")
+    .nullable()
+    .optional(),
   /** The bank it went through; left out, an edit keeps the bank it had. */
   bankId: z.string().uuid().nullable().optional(),
 });

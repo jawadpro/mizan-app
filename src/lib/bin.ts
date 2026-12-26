@@ -61,7 +61,7 @@ export async function listBin(): Promise<BinRow[]> {
   return rows;
 }
 
-/** Puts a transaction back as it was. Links to things deleted since (a bank, a set-aside, a split) are left off. */
+/** Puts a transaction back as it was. Links to things deleted since (a bank, a set-aside or its part of a divided payment, a split) are left off. */
 export async function restoreTransaction(id: string): Promise<boolean> {
   try {
     return await tx(async (run) => {
@@ -74,6 +74,10 @@ export async function restoreTransaction(id: string): Promise<boolean> {
            $1::jsonb
            || jsonb_build_object('bank_id', (SELECT id FROM app.banks WHERE id = ($1::jsonb->>'bank_id')::uuid))
            || jsonb_build_object('set_aside_id', (SELECT id FROM app.set_asides WHERE id = ($1::jsonb->>'set_aside_id')::uuid))
+           || jsonb_build_object('set_aside_parts', (
+                SELECT CASE WHEN count(*) = 0 THEN NULL ELSE jsonb_agg(p) END
+                FROM jsonb_array_elements(CASE WHEN jsonb_typeof($1::jsonb->'set_aside_parts') = 'array' THEN $1::jsonb->'set_aside_parts' ELSE '[]'::jsonb END) p
+                WHERE EXISTS (SELECT 1 FROM app.set_asides s WHERE s.id::text = p->>'id')))
            || jsonb_build_object('parent_id', (SELECT id FROM app.transactions WHERE id = ($1::jsonb->>'parent_id')::uuid))
            || jsonb_build_object('updated_at', now())) AS r) x`,
         [row],

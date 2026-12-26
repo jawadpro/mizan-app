@@ -12,6 +12,8 @@ export type Tx = {
   account_hint: string | null;
   bank_ref: string | null;
   set_aside_id: string | null;
+  /** A payment divided between set-asides: how much came out of each. */
+  set_aside_parts?: { id: string; paisa: number }[] | null;
   bank_id: string | null;
   parent_id: string | null;
   /** Bank charges and tax already added on this transfer (from the list), or null when there are none. */
