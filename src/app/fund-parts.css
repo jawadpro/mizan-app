@@ -14,3 +14,4 @@
 .fund-part .btn { min-width: 36px; min-height: 36px; }
 .fund-parts p { margin: 2px 0 0; }
 .fund-parts .err, .fund-parts-over { color: var(--down-ink); font-size: 0.82rem; }
+.fund-parts-actions { display: flex; flex-wrap: wrap; gap: 8px; }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { resolveFunds } from "../src/lib/set-aside-parts";
+import { divideByBalance, resolveFunds } from "../src/lib/set-aside-parts";
 
 const A = "11111111-1111-4111-8111-111111111111";
 const B = "22222222-2222-4222-8222-222222222222";
@@ -34,5 +34,35 @@ describe("resolveFunds", () => {
 
   it("never takes money in out of a set-aside", () => {
     expect(resolveFunds("income", 1_000_000, A, [{ setAsideId: A, amount: 100 }, { setAsideId: B, amount: 100 }])).toEqual({ setAsideId: null, parts: null });
+  });
+});
+
+describe("divideByBalance", () => {
+  const sum = (xs: number[]) => xs.reduce((a, v) => a + v, 0);
+
+  it("divides in proportion to what is left in each set-aside", () => {
+    expect(divideByBalance(1_000_000, [3_000_000, 2_000_000])).toEqual([600_000, 400_000]);
+  });
+
+  it("keeps whole rupees and the exact total", () => {
+    const out = divideByBalance(1_000_050, [1_000_000, 1_000_000, 1_000_000])!;
+    expect(sum(out)).toBe(1_000_050);
+    expect(out.filter((v) => v % 100 !== 0).length).toBeLessThanOrEqual(1);
+  });
+
+  it("takes everything they hold when the payment is bigger, leaving the rest as regular spending", () => {
+    expect(divideByBalance(1_000_000, [300_000, 200_000])).toEqual([300_000, 200_000]);
+  });
+
+  it("skips set-asides that are empty or overspent", () => {
+    expect(divideByBalance(500_000, [-100_000, 1_000_000])).toEqual([0, 500_000]);
+    expect(divideByBalance(500_000, [0, -5])).toBeNull();
+  });
+
+  it("never asks a set-aside for more than it holds", () => {
+    const bal = [101, 99_999, 33_333];
+    const out = divideByBalance(100_000, bal)!;
+    expect(sum(out)).toBe(100_000);
+    out.forEach((v, i) => expect(v).toBeLessThanOrEqual(bal[i]));
   });
 });
