@@ -10,6 +10,7 @@ import { normalizeWords, type SmsWords } from "./sms/keywords";
 import { bankDigits, MAX_DIGITS, type Bank } from "./banks";
 import { BANK_CHARGES, TAX_DEDUCTED, type ChargeEdits } from "./charges";
 import { binTransaction } from "./bin";
+import { resolveFunds, type FundPart, type Funds } from "./set-aside-parts";
 
 export type TxRow = {
   id: string;
@@ -23,6 +24,8 @@ export type TxRow = {
   account_hint: string | null;
   bank_ref: string | null;
   set_aside_id: string | null;
+  /** A payment divided across several set-asides: each one's part. Null when it comes from one set-aside or none. */
+  set_aside_parts: FundPart[] | null;
   bank_id: string | null;
   /** For a bank charge or tax added on a transfer: the transfer it belongs to. */
   parent_id: string | null;
@@ -32,7 +35,7 @@ export type TxRow = {
 export type ListedTxRow = TxRow & { charge_fee_paisa: number | null; charge_tax_paisa: number | null; split?: { n: number; open: number; total: number } | null; repays?: string | null };
 
 const txCols = (a = "") =>
-  `${a}id, ${a}kind, ${a}amount_paisa::float8 AS amount_paisa, ${a}occurred_at, ${a}category, ${a}counterparty, ${a}note, ${a}source, ${a}account_hint, ${a}bank_ref, ${a}set_aside_id, ${a}bank_id, ${a}parent_id`;
+  `${a}id, ${a}kind, ${a}amount_paisa::float8 AS amount_paisa, ${a}occurred_at, ${a}category, ${a}counterparty, ${a}note, ${a}source, ${a}account_hint, ${a}bank_ref, ${a}set_aside_id, ${a}set_aside_parts, ${a}bank_id, ${a}parent_id`;
 const TX_COLS = txCols();
 const RANGE_SQL = (a: string, b: string) =>
   `occurred_at >= (${a}::date::timestamp AT TIME ZONE 'Asia/Karachi') AND occurred_at < ((${b}::date + 1)::timestamp AT TIME ZONE 'Asia/Karachi')`;
@@ -269,8 +272,22 @@ export async function distinctCategories(space: Space) {
 
 // ---- Writes: private workspace only. The demo schema is never written at runtime. ----
 
-/** Only expenses can be paid out of a set-aside. A dangling id is reported as a field error. */
-const fundOf = (t: TransactionInput) => (t.kind === "expense" ? t.setAsideId ?? null : null);
+/**
+ * Only expenses can be paid out of a set-aside: from one (set_aside_id) or divided across several (set_aside_parts).
+ * A dangling id is reported as a field error.
+ */
+async function fundsOf(t: TransactionInput): Promise<Funds> {
+  const f = resolveFunds(t.kind, t.amount, t.setAsideId, t.setAsideParts);
+  if ("error" in f) throw new HttpError(400, f.error, { fields: { setAsideParts: [f.error] } });
+  if (f.parts) {
+    // The parts are kept as a list, which the database can't check against set-asides itself.
+    const ids = f.parts.map((p) => p.id);
+    const { rows } = await q<{ n: number }>(`SELECT count(*)::int AS n FROM app.set_asides WHERE id = ANY($1::uuid[])`, [ids]);
+    if (rows[0].n !== ids.length) throw new HttpError(400, "That set-aside no longer exists", { fields: { setAsideParts: ["Choose another set-aside"] } });
+  }
+  return f;
+}
+const partsParam = (f: Funds) => (f.parts ? JSON.stringify(f.parts) : null);
 async function withFundCheck<T>(fn: () => Promise<T>): Promise<T> {
   try {
     return await fn();
@@ -296,11 +313,12 @@ export async function addBankCharge(run: Run, parentId: string, chargesPaisa: nu
 }
 
 export async function createTransaction(t: TransactionInput, source: "manual" | "sms" = "manual") {
+  const f = await fundsOf(t);
   const { rows } = await withFundCheck(() =>
     q<TxRow>(
-      `INSERT INTO app.transactions (kind, amount_paisa, occurred_at, category, counterparty, note, source, set_aside_id, bank_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING ${TX_COLS}`,
-      [t.kind, t.amount, t.occurredAt, t.category, t.counterparty ?? null, t.note ?? null, source, fundOf(t), t.bankId ?? null],
+      `INSERT INTO app.transactions (kind, amount_paisa, occurred_at, category, counterparty, note, source, set_aside_id, bank_id, set_aside_parts)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb) RETURNING ${TX_COLS}`,
+      [t.kind, t.amount, t.occurredAt, t.category, t.counterparty ?? null, t.note ?? null, source, f.setAsideId, t.bankId ?? null, partsParam(f)],
     ),
   );
   return rows[0];
@@ -327,13 +345,14 @@ async function setBankCharge(run: Run, parent: TxRow, paisa: number, t: Transact
 }
 
 export async function updateTransaction(id: string, t: TransactionInput, charges: ChargeEdits = {}) {
+  const f = await fundsOf(t);
   return withFundCheck(() => tx(async (run) => {
     const { rows } = await run<TxRow>(
       `UPDATE app.transactions SET kind=$2, amount_paisa=$3, occurred_at=$4, category=$5, counterparty=$6, note=$7, set_aside_id=$8,
-              bank_id = CASE WHEN $9::boolean THEN $10::uuid ELSE bank_id END, updated_at=now()
+              bank_id = CASE WHEN $9::boolean THEN $10::uuid ELSE bank_id END, set_aside_parts=$11::jsonb, updated_at=now()
        WHERE id=$1 RETURNING ${TX_COLS}`,
       // A form that doesn't show the bank (one bank only) leaves it as it is.
-      [id, t.kind, t.amount, t.occurredAt, t.category, t.counterparty ?? null, t.note ?? null, fundOf(t), t.bankId !== undefined, t.bankId ?? null],
+      [id, t.kind, t.amount, t.occurredAt, t.category, t.counterparty ?? null, t.note ?? null, f.setAsideId, t.bankId !== undefined, t.bankId ?? null, partsParam(f)],
     );
     if (rows[0]) {
       if (charges.fee !== undefined) await setBankCharge(run, rows[0], charges.fee, t, BANK_CHARGES);
@@ -376,6 +395,7 @@ export async function listReview(space: Space) {
 
 /** Confirms a review item into a real transaction and discards the retained SMS excerpt. */
 export async function confirmReview(id: string, t: TransactionInput, chargesPaisa = 0, chargesCategory = "Bank charges", rememberAccount = false) {
+  const f = await fundsOf(t);
   return withFundCheck(() => tx(async (run) => {
     const item = await run<{ id: string; bank_ref: string | null; account_hint: string | null; sms_import_id: string | null; bank_id: string | null }>(
       `SELECT id, bank_ref, account_hint, sms_import_id, bank_id FROM app.review_items WHERE id=$1 AND status='pending' FOR UPDATE`,
@@ -385,11 +405,11 @@ export async function confirmReview(id: string, t: TransactionInput, chargesPais
     const it = item.rows[0];
     const bankId = t.bankId !== undefined ? t.bankId : it.bank_id;
     const ins = await run<TxRow>(
-      `INSERT INTO app.transactions (kind, amount_paisa, occurred_at, category, counterparty, note, source, account_hint, bank_ref, sms_import_id, set_aside_id, bank_id)
-       VALUES ($1,$2,$3,$4,$5,$6,'sms',$7,$8,$9,$10,$11)
+      `INSERT INTO app.transactions (kind, amount_paisa, occurred_at, category, counterparty, note, source, account_hint, bank_ref, sms_import_id, set_aside_id, bank_id, set_aside_parts)
+       VALUES ($1,$2,$3,$4,$5,$6,'sms',$7,$8,$9,$10,$11,$12::jsonb)
        ON CONFLICT (bank_ref) WHERE bank_ref IS NOT NULL DO NOTHING
        RETURNING ${TX_COLS}`,
-      [t.kind, t.amount, t.occurredAt, t.category, t.counterparty ?? null, t.note ?? null, it.account_hint, it.bank_ref, it.sms_import_id, fundOf(t), bankId],
+      [t.kind, t.amount, t.occurredAt, t.category, t.counterparty ?? null, t.note ?? null, it.account_hint, it.bank_ref, it.sms_import_id, f.setAsideId, bankId, partsParam(f)],
     );
     if (!ins.rows[0]) return { duplicate: true as const };
     if (chargesPaisa > 0) await addBankCharge(run, ins.rows[0].id, chargesPaisa, t, it.account_hint, bankId, chargesCategory);
@@ -543,7 +563,11 @@ export async function listSetAsides(): Promise<SetAsideRow[]> {
        FROM app.transactions t WHERE ${MATCHES}
      ) src ON true
      LEFT JOIN LATERAL (
-       SELECT sum(u.amount_paisa) AS used FROM app.transactions u WHERE u.set_aside_id = s.id AND u.kind = 'expense'
+       SELECT coalesce((SELECT sum(u.amount_paisa) FROM app.transactions u WHERE u.set_aside_id = s.id AND u.kind = 'expense'), 0)
+            -- Its parts of payments divided across set-asides. A payment with set_aside_id set counts only there.
+            + coalesce((SELECT sum((p->>'paisa')::bigint) FROM app.transactions u CROSS JOIN LATERAL jsonb_array_elements(u.set_aside_parts) p
+                        WHERE u.set_aside_parts @> jsonb_build_array(jsonb_build_object('id', s.id::text))
+                          AND u.set_aside_id IS NULL AND u.kind = 'expense' AND p->>'id' = s.id::text), 0) AS used
      ) out ON true
      ORDER BY s.ended_on IS NOT NULL, s.created_at`,
   );
@@ -608,8 +632,17 @@ export async function startSetAsideFresh(id: string) {
 }
 
 export async function deleteSetAside(id: string) {
-  const r = await q(`DELETE FROM app.set_asides WHERE id=$1`, [id]);
-  return (r.rowCount ?? 0) > 0;
+  return tx(async (run) => {
+    // Like a payment from it alone (set_aside_id is set to null), a divided payment loses only this set-aside's part.
+    await run(
+      `UPDATE app.transactions u SET set_aside_parts = (
+         SELECT CASE WHEN count(*) = 0 THEN NULL ELSE jsonb_agg(p) END FROM jsonb_array_elements(u.set_aside_parts) p WHERE p->>'id' <> $1::text)
+       WHERE u.set_aside_parts @> jsonb_build_array(jsonb_build_object('id', $1::text))`,
+      [id],
+    );
+    const r = await run(`DELETE FROM app.set_asides WHERE id=$1`, [id]);
+    return (r.rowCount ?? 0) > 0;
+  });
 }
 
 // ---- Spending check ----

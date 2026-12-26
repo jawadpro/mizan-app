@@ -113,7 +113,7 @@ export default function Reconcile() {
 
   const draftFor = (r: StatementRow, c: Choice = choiceFor(r)): TxDraft => {
     const s = suggestEntry(r, bankName);
-    return { kind: c.kind, amount: paisaToDecimal(r.amountPaisa), occurredAt: `${r.date}T12:00`, category: c.category, counterparty: s.counterparty ?? "", note: s.note, setAsideId: null, bankId: multi ? bank || null : null };
+    return { kind: c.kind, amount: paisaToDecimal(r.amountPaisa), occurredAt: `${r.date}T12:00`, category: c.category, counterparty: s.counterparty ?? "", note: s.note, setAsideId: null, setAsideParts: null, bankId: multi ? bank || null : null };
   };
 
   const add = (d: TxDraft) => apiFetch("/api/transactions", { method: "POST", body: JSON.stringify(d) });

@@ -1,0 +1,16 @@
+/* One payment divided between set-asides: a row for each with its amount. */
+.fund-parts {
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.fund-parts legend { padding: 0 6px; font-size: 0.85rem; font-weight: 500; }
+.fund-part { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 9rem) auto; gap: 8px; align-items: center; }
+.fund-part input { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.fund-part .btn { min-width: 36px; min-height: 36px; }
+.fund-parts p { margin: 2px 0 0; }
+.fund-parts .err, .fund-parts-over { color: var(--down-ink); font-size: 0.82rem; }

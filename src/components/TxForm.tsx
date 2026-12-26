@@ -1,17 +1,22 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { CATEGORIES, KIND_LABEL, KINDS, type Kind } from "@/lib/categories";
-import { getDisplayCurrency, paisaToDecimal } from "@/lib/money";
+import { formatPaisa, getDisplayCurrency, paisaToDecimal, parseAmountToPaisa } from "@/lib/money";
 import { dateToPktLocal } from "@/lib/time";
 import { ApiError } from "./api";
 import { useData } from "./useData";
 import type { SetAside } from "./types";
 import { bankLabel, useBanks } from "./useBanks";
 import CloseButton from "./CloseButton";
+import "@/app/fund-parts.css";
 
-export type TxDraft = { kind: Kind; amount: string; occurredAt: string; category: string; counterparty: string; note: string; setAsideId: string | null; bankId: string | null };
+/** One set-aside's part of a payment divided across several, as typed in the form. */
+export type FundPartDraft = { setAsideId: string; amount: string };
+const SEVERAL = "__several";
 
-export function draftFrom(t?: Partial<{ kind: Kind | null; amount_paisa: number | null; occurred_at: string | null; category: string | null; counterparty: string | null; note: string | null; set_aside_id: string | null; bank_id: string | null }>): TxDraft {
+export type TxDraft = { kind: Kind; amount: string; occurredAt: string; category: string; counterparty: string; note: string; setAsideId: string | null; setAsideParts: FundPartDraft[] | null; bankId: string | null };
+
+export function draftFrom(t?: Partial<{ kind: Kind | null; amount_paisa: number | null; occurred_at: string | null; category: string | null; counterparty: string | null; note: string | null; set_aside_id: string | null; set_aside_parts: { id: string; paisa: number }[] | null; bank_id: string | null }>): TxDraft {
   const kind = t?.kind ?? "expense";
   return {
     kind,
@@ -21,6 +26,7 @@ export function draftFrom(t?: Partial<{ kind: Kind | null; amount_paisa: number 
     counterparty: t?.counterparty ?? "",
     note: t?.note ?? "",
     setAsideId: t?.set_aside_id ?? null,
+    setAsideParts: t?.set_aside_parts?.length ? t.set_aside_parts.map((p) => ({ setAsideId: p.id, amount: paisaToDecimal(p.paisa) })) : null,
     bankId: t?.bank_id ?? null,
   };
 }
@@ -137,12 +143,29 @@ export default function TxForm({
             )}
             {d.kind === "expense" && funds.length > 0 && (
               <label className="field full">Paid from a set-aside?
-                <select value={d.setAsideId ?? ""} onChange={(e) => setD((x) => ({ ...x, setAsideId: e.target.value || null }))}>
+                <select
+                  value={d.setAsideParts ? SEVERAL : d.setAsideId ?? ""}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    if (v !== SEVERAL) return setD((x) => ({ ...x, setAsideId: v || null, setAsideParts: null }));
+                    // Start with two set-asides: the one picked already (if any) and the next one.
+                    setD((x) => {
+                      const first = x.setAsideId && funds.some((f) => f.id === x.setAsideId) ? x.setAsideId : funds[0].id;
+                      const second = funds.find((f) => f.id !== first)!.id;
+                      return { ...x, setAsideId: null, setAsideParts: [{ setAsideId: first, amount: "" }, { setAsideId: second, amount: "" }] };
+                    });
+                  }}
+                >
                   <option value="">No, regular spending</option>
                   {funds.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+                  {(funds.length > 1 || d.setAsideParts) && <option value={SEVERAL}>Divide it between set-asides…</option>}
                 </select>
                 {fields.setAsideId && <span className="err">{fields.setAsideId[0]}</span>}
               </label>
+            )}
+            {d.kind === "expense" && d.setAsideParts && (
+              <FundParts parts={d.setAsideParts} total={parseAmountToPaisa(d.amount)} funds={funds} error={fields.setAsideParts?.[0]}
+                onChange={(parts) => setD((x) => ({ ...x, setAsideParts: parts.length ? parts : null }))} />
             )}
             <label className="field full">Note
               <textarea rows={2} maxLength={500} value={d.note} onChange={(e) => set("note", e.target.value)} />
@@ -168,5 +191,59 @@ export default function TxForm({
         </form>
       </div>
     </div>
+  );
+}
+
+/** How much of one payment came out of each set-aside. Whatever the parts leave over is regular spending. */
+function FundParts({ parts, total, funds, error, onChange }: {
+  parts: FundPartDraft[];
+  total: number | null;
+  funds: SetAside[];
+  error?: string;
+  onChange: (parts: FundPartDraft[]) => void;
+}) {
+  const paisa = parts.map((p) => parseAmountToPaisa(p.amount));
+  const sum = paisa.reduce<number>((a, v) => a + (v ?? 0), 0);
+  const left = total !== null ? total - sum : null;
+  const unused = funds.filter((f) => !parts.some((p) => p.setAsideId === f.id));
+  const edit = (i: number, change: Partial<FundPartDraft>) => onChange(parts.map((p, j) => (j === i ? { ...p, ...change } : p)));
+  // A part that was saved for a set-aside deleted since still shows, under its own label.
+  const nameOf = (id: string) => funds.find((f) => f.id === id)?.name ?? "Removed set-aside";
+  return (
+    <fieldset className="full fund-parts">
+      <legend>How much came out of each set-aside?</legend>
+      {parts.map((p, i) => (
+        <div className="fund-part" key={i}>
+          <select aria-label={`Set-aside ${i + 1}`} value={p.setAsideId} onChange={(e) => edit(i, { setAsideId: e.target.value })}>
+            {!funds.some((f) => f.id === p.setAsideId) && <option value={p.setAsideId}>{nameOf(p.setAsideId)}</option>}
+            {funds.filter((f) => f.id === p.setAsideId || unused.includes(f)).map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+          </select>
+          <input
+            aria-label={`Amount from ${nameOf(p.setAsideId)}`}
+            inputMode="decimal"
+            placeholder={left !== null && left > 0 && parts.every((o, j) => j === i || o.amount) ? paisaToDecimal(left) : "Amount"}
+            value={p.amount}
+            aria-invalid={!!p.amount && paisa[i] === null}
+            onChange={(e) => edit(i, { amount: e.target.value })}
+            // Leaving the one empty box, with the others filled in, takes what is left of the payment.
+            onBlur={() => { if (!p.amount && left !== null && left > 0 && parts.every((o, j) => j === i || o.amount)) edit(i, { amount: paisaToDecimal(left) }); }}
+          />
+          <button type="button" className="btn sm ghost" onClick={() => onChange(parts.filter((_, j) => j !== i))} aria-label={`Remove ${nameOf(p.setAsideId)}`} title="Remove">✕</button>
+        </div>
+      ))}
+      {unused.length > 0 && parts.length < 10 && (
+        <button type="button" className="btn sm" style={{ justifySelf: "start" }} onClick={() => onChange([...parts, { setAsideId: unused[0].id, amount: "" }])}>+ Add a set-aside</button>
+      )}
+      {total !== null && sum > 0 && (
+        <p className={`small ${left !== null && left < 0 ? "fund-parts-over" : "muted"}`} aria-live="polite">
+          {left! < 0
+            ? `That is ${formatPaisa(-left!)} more than the payment of ${formatPaisa(total)}.`
+            : left === 0
+              ? `All ${formatPaisa(total)} comes out of these set-asides.`
+              : `${formatPaisa(sum)} of ${formatPaisa(total)} comes out of set-asides. The other ${formatPaisa(left!)} is regular spending.`}
+        </p>
+      )}
+      {error && <span className="err" role="alert">{error}</span>}
+    </fieldset>
   );
 }
