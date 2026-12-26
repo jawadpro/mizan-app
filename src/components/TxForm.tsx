@@ -9,6 +9,7 @@ import type { SetAside } from "./types";
 import { bankLabel, useBanks } from "./useBanks";
 import CloseButton from "./CloseButton";
 import "@/app/fund-parts.css";
+import { divideByBalance } from "@/lib/set-aside-parts";
 
 /** One set-aside's part of a payment divided across several, as typed in the form. */
 export type FundPartDraft = { setAsideId: string; amount: string };
@@ -51,7 +52,9 @@ export default function TxForm({
   const [fields, setFields] = useState<Record<string, string[]>>({});
   const [confirmDelete, setConfirmDelete] = useState(false);
   const first = useRef<HTMLSelectElement>(null);
-  const funds = useData<{ items: SetAside[] }>("/api/set-asides").data?.items ?? [];
+  const loaded = useData<{ items: SetAside[] }>("/api/set-asides").data?.items;
+  // When editing, what this payment already took out of each set-aside counts as still there to divide.
+  const funds = (loaded ?? []).map((f) => ({ ...f, remaining: f.remaining + takenBy(initial, f.id) }));
   const { banks, multi } = useBanks();
   // Parents pass a fresh onClose on every render (e.g. each keystroke in the charges box updates
   // their state). Read it through a ref so this effect runs once: re-running it would pull focus
@@ -148,11 +151,13 @@ export default function TxForm({
                   onChange={(e) => {
                     const v = e.target.value;
                     if (v !== SEVERAL) return setD((x) => ({ ...x, setAsideId: v || null, setAsideParts: null }));
-                    // Start with two set-asides: the one picked already (if any) and the next one.
+                    // Start with two set-asides: the one picked already (if any) and the next one with money left,
+                    // divided by what is left in each when the amount is typed in.
                     setD((x) => {
-                      const first = x.setAsideId && funds.some((f) => f.id === x.setAsideId) ? x.setAsideId : funds[0].id;
-                      const second = funds.find((f) => f.id !== first)!.id;
-                      return { ...x, setAsideId: null, setAsideParts: [{ setAsideId: first, amount: "" }, { setAsideId: second, amount: "" }] };
+                      const first = x.setAsideId && funds.some((f) => f.id === x.setAsideId) ? x.setAsideId : (funds.find((f) => f.remaining > 0) ?? funds[0]).id;
+                      const second = (funds.find((f) => f.id !== first && f.remaining > 0) ?? funds.find((f) => f.id !== first)!).id;
+                      const parts = [{ setAsideId: first, amount: "" }, { setAsideId: second, amount: "" }];
+                      return { ...x, setAsideId: null, setAsideParts: byBalance(parts, parseAmountToPaisa(x.amount), funds) ?? parts };
                     });
                   }}
                 >
@@ -194,6 +199,20 @@ export default function TxForm({
   );
 }
 
+/** What a saved payment took out of one set-aside. A new one has an empty amount, so it took nothing. */
+function takenBy(t: TxDraft, id: string): number {
+  if (t.kind !== "expense") return 0;
+  if (t.setAsideParts) return parseAmountToPaisa(t.setAsideParts.find((p) => p.setAsideId === id)?.amount ?? "") ?? 0;
+  return t.setAsideId === id ? parseAmountToPaisa(t.amount) ?? 0 : 0;
+}
+
+/** The parts' amounts divided by what is left in each set-aside, or null when that can't be worked out. */
+function byBalance(parts: FundPartDraft[], total: number | null, funds: SetAside[]): FundPartDraft[] | null {
+  if (!total) return null;
+  const shares = divideByBalance(total, parts.map((p) => funds.find((f) => f.id === p.setAsideId)?.remaining ?? 0));
+  return shares && parts.map((p, i) => ({ ...p, amount: shares[i] > 0 ? paisaToDecimal(shares[i]) : "" }));
+}
+
 /** How much of one payment came out of each set-aside. Whatever the parts leave over is regular spending. */
 function FundParts({ parts, total, funds, error, onChange }: {
   parts: FundPartDraft[];
@@ -209,6 +228,8 @@ function FundParts({ parts, total, funds, error, onChange }: {
   const edit = (i: number, change: Partial<FundPartDraft>) => onChange(parts.map((p, j) => (j === i ? { ...p, ...change } : p)));
   // A part that was saved for a set-aside deleted since still shows, under its own label.
   const nameOf = (id: string) => funds.find((f) => f.id === id)?.name ?? "Removed set-aside";
+  const label = (f: SetAside) => `${f.name} (${formatPaisa(Math.max(0, f.remaining))} left)`;
+  const divided = byBalance(parts, total, funds);
   return (
     <fieldset className="full fund-parts">
       <legend>How much came out of each set-aside?</legend>
@@ -216,7 +237,7 @@ function FundParts({ parts, total, funds, error, onChange }: {
         <div className="fund-part" key={i}>
           <select aria-label={`Set-aside ${i + 1}`} value={p.setAsideId} onChange={(e) => edit(i, { setAsideId: e.target.value })}>
             {!funds.some((f) => f.id === p.setAsideId) && <option value={p.setAsideId}>{nameOf(p.setAsideId)}</option>}
-            {funds.filter((f) => f.id === p.setAsideId || unused.includes(f)).map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+            {funds.filter((f) => f.id === p.setAsideId || unused.includes(f)).map((f) => <option key={f.id} value={f.id}>{label(f)}</option>)}
           </select>
           <input
             aria-label={`Amount from ${nameOf(p.setAsideId)}`}
@@ -231,9 +252,14 @@ function FundParts({ parts, total, funds, error, onChange }: {
           <button type="button" className="btn sm ghost" onClick={() => onChange(parts.filter((_, j) => j !== i))} aria-label={`Remove ${nameOf(p.setAsideId)}`} title="Remove">✕</button>
         </div>
       ))}
-      {unused.length > 0 && parts.length < 10 && (
-        <button type="button" className="btn sm" style={{ justifySelf: "start" }} onClick={() => onChange([...parts, { setAsideId: unused[0].id, amount: "" }])}>+ Add a set-aside</button>
-      )}
+      <div className="fund-parts-actions">
+        {unused.length > 0 && parts.length < 10 && (
+          <button type="button" className="btn sm" onClick={() => onChange([...parts, { setAsideId: (unused.find((f) => f.remaining > 0) ?? unused[0]).id, amount: "" }])}>+ Add a set-aside</button>
+        )}
+        {divided && (
+          <button type="button" className="btn sm" onClick={() => onChange(divided)} title="A set-aside with more left pays more">Divide by what&apos;s left in each</button>
+        )}
+      </div>
       {total !== null && sum > 0 && (
         <p className={`small ${left !== null && left < 0 ? "fund-parts-over" : "muted"}`} aria-live="polite">
           {left! < 0
